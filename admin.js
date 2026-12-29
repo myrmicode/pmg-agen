@@ -9,7 +9,7 @@ import {
   getMembers, getMemberUpcomingCount,
   addMember, deleteMember, setModerator, importMembers,
   updateSetting, updateFutureSlotsPlaces, closeSlot, openSlot, deleteRegistration,
-  patchSlotFromFirebase, addCustomSlot, deleteCustomSlot, getMondayOf, escapeHtml, _load, norm,
+  patchSlotFromFirebase, addCustomSlots, deleteCustomSlots, getSerieFrom, weeklyDays, getMondayOf, escapeHtml, _load, norm,
 } from './data.js';
 import {
   renderCalendarGrid, refreshDots, weekRangeLabel,
@@ -282,7 +282,7 @@ function renderAdminWeekDetail(mondayKey) {
         _refreshAdminCalendar();
       });
     }
-    if (action === "delete") adminDeleteSlot(slotId, btn);
+    if (action === "delete") openDeleteSlotModal(slotId);
     if (action === "reopen") adminReopenSlot(slotId);
     if (action === "remove") adminRemoveInscrit(slotId, memberId);
   };
@@ -330,26 +330,83 @@ function adminReopenSlot(slotId) {
   } catch (e) { window.showError(); }
 }
 
-async function adminDeleteSlot(slotId, btn) {
+/* ── Suppression d'un créneau ajouté (seul, ou avec la suite de sa série) ── */
+
+let _slotToDelete = null;
+let _deleteSerie  = []; // le créneau et les suivants de sa série
+
+function openDeleteSlotModal(slotId) {
   const slot = Object.values(adminState.slotsMap).find(s => s.id === slotId);
   if (!slot) return;
-  const names = (slot.inscrits || []).map(fullName);
-  const when  = `${keyToDate(slot.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${slot.heure_debut}`;
-  const warn  = names.length > 0
-    ? `\n\nInscrit${names.length > 1 ? "s" : ""} : ${names.join(", ")}. Leur inscription sera annulée : pensez à les prévenir.`
-    : "";
-  if (!confirm(`Supprimer le créneau du ${when} ?${warn}\n\nCette action est irréversible.`)) return;
+  _slotToDelete = slot;
+  _deleteSerie  = getSerieFrom(slot);
 
-  btn.disabled = true;
-  try {
-    if (await deleteCustomSlot(slotId) !== "OK") {
-      window.showToast("Créneau non supprimé. Vérifiez votre connexion et réessayez.", "error");
-      return;
-    }
-    window.showToast("Créneau supprimé.");
-    refreshAdminSlots();
-  } catch { window.showError(); }
-  finally { btn.disabled = false; }
+  const when = keyToDate(slot.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  const next = _deleteSerie.length - 1;
+  document.getElementById("delete-slot-text").textContent =
+    `Créneau du ${when} à ${slot.heure_debut}. Cette action est irréversible.`;
+  document.getElementById("delete-slot-serie-row").hidden = next < 1;
+  document.getElementById("delete-slot-serie").checked    = false;
+  document.getElementById("delete-slot-serie-label").textContent =
+    next === 1 ? "Supprimer aussi le créneau suivant de la série"
+               : `Supprimer aussi les ${next} créneaux suivants de la série`;
+  document.getElementById("modal-delete-slot").hidden = false;
+  _renderDeleteWarning();
+}
+
+/* Prévient des inscriptions qui seront annulées. */
+async function _renderDeleteWarning() {
+  const warnEl = document.getElementById("delete-slot-warning");
+  const okBtn  = document.getElementById("modal-delete-confirm");
+  const slot   = _slotToDelete;
+  const serie  = document.getElementById("delete-slot-serie").checked;
+  const show   = names => {
+    const unique = [...new Set(names)];
+    warnEl.hidden = unique.length === 0;
+    warnEl.textContent = `Inscrit${unique.length > 1 ? "s" : ""} : ${unique.join(", ")}. ` +
+      "Leur inscription sera annulée : pensez à les prévenir.";
+  };
+  okBtn.disabled = false;
+  if (!serie) { show((slot.inscrits || []).map(fullName)); return; }
+
+  okBtn.disabled     = true;
+  warnEl.hidden      = false;
+  warnEl.textContent = "Vérification des inscrits…";
+  const regs = await Promise.race([
+    window.fbFunctions?.fbGetRegistrationsForSlots(_deleteSerie.map(s => s.date)),
+    new Promise(r => setTimeout(() => r(null), 8000)),
+  ]);
+  // La fenêtre a pu être fermée ou la case décochée entre-temps
+  if (_slotToDelete !== slot || !document.getElementById("delete-slot-serie").checked) return;
+  okBtn.disabled = false;
+  if (regs) show(regs.map(r => `${r.member_prenom} ${r.member_nom}`.trim()));
+  else warnEl.textContent = "Impossible de vérifier les inscrits. Vérifiez votre connexion.";
+}
+
+export function bindDeleteSlotModal() {
+  const modal = document.getElementById("modal-delete-slot");
+  const okBtn = document.getElementById("modal-delete-confirm");
+  const close = () => { modal.hidden = true; _slotToDelete = null; };
+
+  document.getElementById("modal-delete-cancel").addEventListener("click", close);
+  modal.addEventListener("click", e => { if (e.target === modal) close(); });
+  document.getElementById("delete-slot-serie").addEventListener("change", _renderDeleteWarning);
+
+  okBtn.addEventListener("click", async () => {
+    if (!_slotToDelete) return;
+    const slots = document.getElementById("delete-slot-serie").checked ? _deleteSerie : [_slotToDelete];
+    okBtn.disabled = true;
+    try {
+      if (!await deleteCustomSlots(slots)) {
+        window.showToast("Créneau non supprimé. Vérifiez votre connexion et réessayez.", "error");
+        return;
+      }
+      close();
+      window.showToast(slots.length > 1 ? `${slots.length} créneaux supprimés.` : "Créneau supprimé.");
+      refreshAdminSlots();
+    } catch { window.showError(); }
+    finally { okBtn.disabled = false; }
+  });
 }
 
 function adminRemoveInscrit(slotId, memberId) {
@@ -394,7 +451,31 @@ export function bindAddSlotModal() {
   const placeEl = document.getElementById("new-slot-places");
   const errEl   = document.getElementById("add-slot-error");
   const okBtn   = document.getElementById("modal-slot-confirm");
+  const repeatEl = document.getElementById("new-slot-repeat");
+  const untilEl  = document.getElementById("new-slot-until");
+  const hintEl   = document.getElementById("new-slot-repeat-hint");
   const close   = () => { modal.hidden = true; };
+
+  /* Répétition : fin proposée à 3 mois, 1 an maximum */
+  const plusMonths = (key, n) => {
+    const d = keyToDate(key);
+    return dateToKey(new Date(d.getFullYear(), d.getMonth() + n, d.getDate()));
+  };
+  const renderRepeat = () => {
+    document.getElementById("new-slot-repeat-fields").hidden = !repeatEl.checked;
+    if (!repeatEl.checked || !dateEl.value) { hintEl.textContent = ""; return; }
+    untilEl.min = dateEl.value;
+    untilEl.max = plusMonths(dateEl.value, 12);
+    if (!untilEl.value) untilEl.value = plusMonths(dateEl.value, 3);
+    const valid   = untilEl.value >= untilEl.min && untilEl.value <= untilEl.max;
+    const count   = valid ? weeklyDays(dateEl.value, untilEl.value).length : 0;
+    const dayName = keyToDate(dateEl.value).toLocaleDateString("fr-FR", { weekday: "long" });
+    hintEl.textContent = count > 0 ? `Chaque ${dayName} : ${count} créneau${count > 1 ? "x" : ""}` : "";
+  };
+  [dateEl, repeatEl, untilEl].forEach(el => el.addEventListener("change", renderRepeat));
+  repeatEl.addEventListener("change", () => {
+    if (repeatEl.checked) untilEl.scrollIntoView({ block: "center" });
+  });
 
   document.getElementById("add-slot-btn").addEventListener("click", () => {
     const { maxYear, maxMonth } = getAdminMonthBounds();
@@ -408,9 +489,14 @@ export function bindAddSlotModal() {
     endEl.value   = "";
     lieuEl.value  = "";
     placeEl.value = parseInt(getSettings().places_default, 10) || 2;
+    repeatEl.checked = false;
+    untilEl.value = "";
+    renderRepeat();
     errEl.hidden  = true;
     modal.hidden  = false;
-    dateEl.focus();
+    modal.querySelector(".modal-box").scrollTop = 0;
+    // Pas de focus auto au tactile : il ouvrirait le sélecteur de date
+    if (matchMedia("(hover: hover)").matches) dateEl.focus();
   });
 
   document.getElementById("modal-slot-cancel").addEventListener("click", close);
@@ -421,7 +507,11 @@ export function bindAddSlotModal() {
     const heure_debut = startEl.value;
     const heure_fin   = endEl.value;
     const places      = Number(placeEl.value);
-    const fail = msg => { errEl.textContent = msg; errEl.hidden = false; };
+    const fail = msg => {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+      errEl.scrollIntoView({ block: "center" });
+    };
     errEl.hidden = true;
 
     if (!day || !heure_debut || !heure_fin)
@@ -434,15 +524,25 @@ export function bindAddSlotModal() {
       return fail("L'heure de fin doit être après l'heure de début.");
     if (!Number.isInteger(places) || places < 1 || places > 10)
       return fail("Le nombre de places doit être entre 1 et 10.");
+    const repeatUntil = repeatEl.checked ? untilEl.value : null;
+    if (repeatEl.checked && !repeatUntil)
+      return fail("Indiquez jusqu'à quelle date répéter le créneau.");
+    if (repeatUntil && (repeatUntil < day || repeatUntil > plusMonths(day, 12)))
+      return fail("La fin de la répétition doit être dans l'année qui suit le premier créneau.");
 
     okBtn.disabled = true;
     try {
-      const result = await addCustomSlot({ day, heure_debut, heure_fin, lieu: lieuEl.value.trim(), places });
-      if (result === "EXISTS") return fail("Un créneau existe déjà ce jour-là à cette heure.");
-      if (result !== "OK")     return fail("Créneau non enregistré. Vérifiez votre connexion et réessayez.");
+      const { status, added, skipped } = await addCustomSlots({
+        day, heure_debut, heure_fin, lieu: lieuEl.value.trim(), places, repeatUntil,
+      });
+      if (status === "EXISTS") return fail(repeatUntil
+        ? "Cet horaire est déjà pris à toutes ces dates."
+        : "Un créneau existe déjà ce jour-là à cette heure.");
+      if (status !== "OK")     return fail("Créneau non enregistré. Vérifiez votre connexion et réessayez.");
 
       close();
-      window.showToast("Créneau ajouté.");
+      window.showToast((added > 1 ? `${added} créneaux ajoutés` : "Créneau ajouté") +
+        (skipped > 0 ? `, ${skipped} ignoré${skipped > 1 ? "s" : ""} (horaire déjà pris).` : "."));
       const date = keyToDate(day);
       adminState.year         = date.getFullYear();
       adminState.month        = date.getMonth();

@@ -240,38 +240,59 @@ async function fbGenerateMissingSlots(missingSlots, places) {
   }
 }
 
-/* Créneau ajouté par l'admin. Transaction : ne jamais écraser un créneau
-   existant, même si deux responsables ajoutent le même horaire. */
-async function fbAddCustomSlot(slot) {
+/* Créneaux ajoutés par l'admin. Transaction : ne jamais écraser un créneau
+   existant, même si deux responsables ajoutent le même horaire.
+   Retourne les clés réellement ajoutées, ou null en cas d'échec. */
+async function fbAddCustomSlots(slots) {
   try {
-    const ref = doc(db, "slots", slot.date);
     return await runTransaction(db, async tx => {
-      if ((await tx.get(ref)).exists()) return "EXISTS";
-      tx.set(ref, { ...slot, date: slot.date.slice(0, 10), custom: true });
-      return "OK";
+      const refs  = slots.map(s => doc(db, "slots", s.date));
+      const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
+      const added = [];
+      slots.forEach((slot, i) => {
+        if (snaps[i].exists()) return;
+        tx.set(refs[i], { ...slot, date: slot.date.slice(0, 10) });
+        added.push(slot.date);
+      });
+      return added;
     });
   } catch (e) {
-    console.error("[TPL] fbAddCustomSlot — erreur:", e);
-    return "ERROR";
+    console.error("[TPL] fbAddCustomSlots — erreur:", e);
+    return null;
   }
 }
 
-/* Supprime un créneau ajouté et ses inscriptions, en une seule fois.
+/* Inscriptions de plusieurs créneaux ("in" est limité à 30 valeurs). */
+async function _regDocsForSlots(slotDates) {
+  const chunks = [];
+  for (let i = 0; i < slotDates.length; i += 30) chunks.push(slotDates.slice(i, i + 30));
+  const snaps = await Promise.all(chunks.map(c =>
+    getDocs(query(collection(db, "registrations"), where("slot_date", "in", c)))));
+  return snaps.flatMap(s => s.docs);
+}
+
+/* Retourne null en cas d'échec. */
+async function fbGetRegistrationsForSlots(slotDates) {
+  try { return (await _regDocsForSlots(slotDates)).map(d => d.data()); }
+  catch { return null; }
+}
+
+/* Supprime des créneaux ajoutés et leurs inscriptions, en une seule fois.
    Transaction : échoue hors ligne au lieu d'être rejouée plus tard. */
-async function fbDeleteCustomSlot(slotDate) {
+async function fbDeleteCustomSlots(slotDates) {
   try {
-    const ref  = doc(db, "slots", slotDate);
-    const regs = await getDocs(query(collection(db, "registrations"), where("slot_date", "==", slotDate)));
+    const regs = await _regDocsForSlots(slotDates);
     return await runTransaction(db, async tx => {
-      const snap = await tx.get(ref);
-      if (snap.exists() && !snap.data().custom) return "ERROR";
-      regs.docs.forEach(d => tx.delete(d.ref));
-      tx.delete(ref);
-      return "OK";
+      const refs  = slotDates.map(d => doc(db, "slots", d));
+      const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
+      if (snaps.some(s => s.exists() && !s.data().custom)) return false;
+      regs.forEach(d => tx.delete(d.ref));
+      refs.forEach(ref => tx.delete(ref));
+      return true;
     });
   } catch (e) {
-    console.error("[TPL] fbDeleteCustomSlot — erreur:", e);
-    return "ERROR";
+    console.error("[TPL] fbDeleteCustomSlots — erreur:", e);
+    return false;
   }
 }
 
@@ -493,7 +514,8 @@ window.fbFunctions = {
   fbGetMembers, fbAddMember, fbDeleteMember,
   fbFindMember, fbUpdateMember, fbSetPinReset,
   fbGetSettings, fbUpdateSetting,
-  fbAddCustomSlot, fbDeleteCustomSlot, fbListenCustomSlots, fbListenClosedSlots,
+  fbAddCustomSlots, fbDeleteCustomSlots, fbGetRegistrationsForSlots,
+  fbListenCustomSlots, fbListenClosedSlots,
   fbGetSlots, fbGenerateMissingSlots, fbCloseSlot, fbOpenSlot, fbUpdateFutureSlotsPlaces,
   fbGetRegistrations, fbGetRegistrationsPeriod, fbGetMemberRegistrations,
   fbAddRegistration, fbDeleteRegistration,

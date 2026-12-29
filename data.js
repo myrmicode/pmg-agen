@@ -316,26 +316,57 @@ export function generateMissingSlots() {
    génère lui-même, ceux-ci n'existent que dans Firebase : l'ajout n'est
    validé que si Firebase l'a enregistré, sinon les membres ne le
    verraient jamais.
-   Retourne "OK", "EXISTS" ou "ERROR". */
-export async function addCustomSlot({ day, heure_debut, heure_fin, lieu, places }) {
+   repeatUntil ("YYYY-MM-DD", facultatif) : répète le créneau chaque
+   semaine jusqu'à cette date incluse. Les semaines où l'horaire est déjà
+   pris sont ignorées.
+   Retourne { status: "OK" | "EXISTS" | "ERROR", added, skipped }. */
+export async function addCustomSlots({ day, heure_debut, heure_fin, lieu, places, repeatUntil }) {
   generateMissingSlots();
-  const sameTime = _load("tpl_slots", []).some(s =>
-    s.date.slice(0, 10) === day && (s.heure_debut || "07:00").slice(0, 5) === heure_debut);
-  if (sameTime) return "EXISTS";
+  if (!window.fbFunctions?.fbAddCustomSlots) return { status: "ERROR" };
 
-  if (!window.fbFunctions?.fbAddCustomSlot) return "ERROR";
+  const days     = repeatUntil ? weeklyDays(day, repeatUntil) : [day];
+  const existing = _load("tpl_slots", []);
+  const isTaken  = d => _isStandardTime(d, heure_debut) || existing.some(s =>
+    s.date.slice(0, 10) === d && (s.heure_debut || "07:00").slice(0, 5) === heure_debut);
+
   const [hh, mm] = heure_debut.split(":");
-  const slot = {
-    date: `${day}_${hh}h${mm === "00" ? "" : mm}`,
+  const serie    = days.length > 1 ? genId() : null;
+  const slots    = days.filter(d => !isTaken(d)).map(d => ({
+    date: `${d}_${hh}h${mm === "00" ? "" : mm}`,
     heure_debut, heure_fin, lieu: lieu || null, places,
-    is_closed: false, close_reason: null, custom: true,
-  };
-  const result = await Promise.race([
-    window.fbFunctions.fbAddCustomSlot(slot),
-    new Promise(r => setTimeout(() => r("ERROR"), 8000)),
-  ]);
-  if (result === "OK") mergeCustomSlots([slot]);
-  return result;
+    is_closed: false, close_reason: null, custom: true, serie,
+  }));
+  if (slots.length === 0) return { status: "EXISTS" };
+
+  const addedKeys = await _withTimeout(window.fbFunctions.fbAddCustomSlots(slots));
+  if (!addedKeys) return { status: "ERROR" };
+  if (addedKeys.length === 0) return { status: "EXISTS" };
+  mergeCustomSlots(slots.filter(s => addedKeys.includes(s.date)));
+  return { status: "OK", added: addedKeys.length, skipped: days.length - addedKeys.length };
+}
+
+/* Le même jour de chaque semaine, de `day` à `until` inclus. */
+export function weeklyDays(day, until) {
+  const days = [];
+  const cur  = keyToDate(day);
+  while (dateToKey(cur) <= until) {
+    days.push(dateToKey(cur));
+    cur.setDate(cur.getDate() + 7);
+  }
+  return days;
+}
+
+/* Horaires générés automatiquement (cf. generateMissingSlots) : réservés
+   même pour les mois qui ne sont pas encore générés. */
+function _isStandardTime(day, heure_debut) {
+  const d = keyToDate(day);
+  return (heure_debut === "07:00" && isWeekday(d)) ||
+         (heure_debut === "17:00" && (d.getDay() === 1 || d.getDay() === 5));
+}
+
+/* null si Firebase ne répond pas à temps */
+function _withTimeout(promise) {
+  return Promise.race([promise, new Promise(r => setTimeout(() => r(null), 12000))]);
 }
 
 /* Intègre au stockage local les créneaux ajoutés par l'admin.
@@ -344,7 +375,7 @@ export async function addCustomSlot({ day, heure_debut, heure_fin, lieu, places 
    ajoutés — ceux qui n'y sont plus ont été supprimés.
    Retourne true si quelque chose a changé. */
 export function mergeCustomSlots(remoteSlots, isComplete = false) {
-  const FIELDS = ["heure_debut", "heure_fin", "lieu", "places", "is_closed", "close_reason", "custom"];
+  const FIELDS = ["heure_debut", "heure_fin", "lieu", "places", "is_closed", "close_reason", "custom", "serie"];
   let changed  = false;
 
   if (isComplete) {
@@ -378,19 +409,23 @@ function _removeLocalSlot(slot) {
     .filter(r => r.slot_id !== slot.id && r.slot_date !== slot.date));
 }
 
-/* Supprime un créneau ajouté par l'admin, avec ses inscriptions.
+/* Un créneau et les suivants de sa série hebdomadaire. */
+export function getSerieFrom(slot) {
+  if (!slot.serie) return [slot];
+  return _load("tpl_slots", [])
+    .filter(s => s.serie === slot.serie && s.date >= slot.date)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/* Supprime des créneaux ajoutés par l'admin, avec leurs inscriptions.
    Les créneaux standards ne sont pas supprimables : ils seraient
    régénérés automatiquement — il faut les fermer.
-   Retourne "OK" ou "ERROR". */
-export async function deleteCustomSlot(slotId) {
-  const slot = _load("tpl_slots", []).find(s => s.id === slotId);
-  if (!slot?.custom || !window.fbFunctions?.fbDeleteCustomSlot) return "ERROR";
-  const result = await Promise.race([
-    window.fbFunctions.fbDeleteCustomSlot(slot.date),
-    new Promise(r => setTimeout(() => r("ERROR"), 8000)),
-  ]);
-  if (result === "OK") _removeLocalSlot(slot);
-  return result;
+   Retourne true si Firebase a confirmé. */
+export async function deleteCustomSlots(slots) {
+  if (!slots.every(s => s.custom) || !window.fbFunctions?.fbDeleteCustomSlots) return false;
+  const done = await _withTimeout(window.fbFunctions.fbDeleteCustomSlots(slots.map(s => s.date)));
+  if (done) slots.forEach(_removeLocalSlot);
+  return !!done;
 }
 
 /* Aligne l'état ouvert/fermé des créneaux à venir sur Firebase.

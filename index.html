@@ -375,10 +375,38 @@
     <input id="new-slot-lieu" type="text" class="field-input" maxlength="60" placeholder="Gare d'Agen" />
     <label class="field-label" for="new-slot-places">Places</label>
     <input id="new-slot-places" type="number" class="field-input field-input-sm" min="1" max="10" />
+    <label class="field-check">
+      <input id="new-slot-repeat" type="checkbox" />
+      <span>Répéter chaque semaine</span>
+    </label>
+    <div id="new-slot-repeat-fields" class="field-repeat" hidden>
+      <label class="field-label" for="new-slot-until">Jusqu'au</label>
+      <input id="new-slot-until" type="date" class="field-input" />
+      <p id="new-slot-repeat-hint" class="field-hint"></p>
+    </div>
     <p id="add-slot-error" class="field-error" hidden></p>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="modal-slot-cancel">Annuler</button>
       <button class="btn btn-primary" id="modal-slot-confirm">Ajouter</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     MODAL — SUPPRIMER UN CRÉNEAU
+══════════════════════════════════════════════ -->
+<div id="modal-delete-slot" class="modal-overlay" hidden>
+  <div class="modal-box">
+    <h3 class="modal-title">Supprimer ce créneau</h3>
+    <p id="delete-slot-text" class="field-hint"></p>
+    <label class="field-check" id="delete-slot-serie-row" hidden>
+      <input id="delete-slot-serie" type="checkbox" />
+      <span id="delete-slot-serie-label"></span>
+    </label>
+    <p id="delete-slot-warning" class="field-error" hidden></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="modal-delete-cancel">Annuler</button>
+      <button class="btn btn-danger" id="modal-delete-confirm">Supprimer</button>
     </div>
   </div>
 </div>

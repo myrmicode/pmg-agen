@@ -23,7 +23,7 @@ import {
   bindAdminTabs, bindAdminMonthNav,
   bindCloseSlotModal, openCloseSlotModal,
   bindAddMemberModal, bindImportModal, bindAdminSettings, bindAdminStats,
-  bindSyncFirebaseButton, bindAddSlotModal, refreshAdminSlots,
+  bindSyncFirebaseButton, bindAddSlotModal, bindDeleteSlotModal, refreshAdminSlots,
 } from './admin.js';
 
 /* ── Screens ── */
@@ -233,6 +233,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bindAdminStats();
   bindSyncFirebaseButton();
   bindAddSlotModal();
+  bindDeleteSlotModal();
   bindInstallGuide();
 
   /* 5. Sync Firebase en arrière-plan, après affichage de l'écran */
