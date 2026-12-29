@@ -574,6 +574,7 @@ a { color: inherit; }
 
 .cal-day-dots {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   justify-content: center;
   margin-top: 3px;
@@ -1164,71 +1165,6 @@ a { color: inherit; }
 }
 
 .field-input-sm { max-width: 120px; }
-
-.field-row { display: flex; gap: .75rem; }
-.field-row > div {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: .75rem;
-}
-
-.field-check {
-  display: flex;
-  align-items: center;
-  gap: .55rem;
-  font-size: .88rem;
-  color: var(--text);
-  cursor: pointer;
-}
-.field-check[hidden] { display: none !important; }
-.field-check input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--blue); }
-
-.field-repeat { display: flex; flex-direction: column; gap: .75rem; }
-.field-repeat[hidden] { display: none !important; }
-
-.field-hint { font-size: .82rem; color: var(--text2); line-height: 1.5; }
-
-/* Formulaire long : il défile, et les boutons restent visibles en bas */
-#modal-add-slot .modal-box {
-  max-height: 100%;
-  overflow-y: auto;
-  padding-bottom: 0;
-}
-#modal-add-slot .modal-actions {
-  position: sticky;
-  bottom: 0;
-  margin-top: 0;
-  padding: .75rem 0 1.25rem;
-  background: #fff;
-}
-/* 16px : en dessous, iOS zoome sur le champ au toucher */
-#modal-add-slot .field-input {
-  min-width: 0;
-  min-height: 44px;
-  font-size: 16px;
-}
-/* iOS : les champs date/heure natifs débordent et centrent leur texte */
-#modal-add-slot input[type="date"],
-#modal-add-slot input[type="time"] {
-  -webkit-appearance: none;
-  appearance: none;
-}
-#modal-add-slot ::-webkit-date-and-time-value { text-align: left; }
-#modal-add-slot .field-check,
-#modal-delete-slot .field-check { min-height: 44px; }
-#modal-add-slot .btn,
-#modal-delete-slot .btn { min-height: 44px; }
-@media (max-width: 340px) {
-  #modal-add-slot .field-row { gap: .5rem; }
-  #modal-add-slot input[type="time"] { padding-inline: .5rem; }
-}
-
-#admin-day-cards .day-card-action { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-
-.add-slot-bar { padding: .85rem 1.25rem 0; }
 
 .field-textarea {
   width: 100%;

@@ -5,7 +5,7 @@
 
 import {
   DEFAULT_SETTINGS,
-  initDemoData, generateMissingSlots, getMemberById, getMembers, mergeCustomSlots, syncClosedSlots,
+  initDemoData, generateMissingSlots, getMemberById, getMembers, syncClosedSlots,
 } from './data.js';
 import {
   restoreSession,
@@ -23,7 +23,7 @@ import {
   bindAdminTabs, bindAdminMonthNav,
   bindCloseSlotModal, openCloseSlotModal,
   bindAddMemberModal, bindImportModal, bindAdminSettings, bindAdminStats,
-  bindSyncFirebaseButton, bindAddSlotModal, bindDeleteSlotModal, refreshAdminSlots,
+  bindSyncFirebaseButton, refreshAdminSlots,
 } from './admin.js';
 
 /* ── Screens ── */
@@ -132,16 +132,14 @@ async function syncFromFirebase() {
   } catch {}
 }
 
-/* ── Créneaux ajoutés, supprimés, fermés ou réouverts par l'admin
-      (temps réel, tous les appareils) ── */
+/* ── Créneaux fermés ou réouverts (temps réel, tous les appareils) ── */
 
-function listenSlotChanges() {
-  const refresh = () => {
+function listenClosedSlots() {
+  window.fbFunctions?.fbListenClosedSlots(slots => {
+    if (!syncClosedSlots(slots)) return;
     if (!document.getElementById("screen-member").hidden) refreshMemberSlots();
     if (!document.getElementById("screen-admin").hidden)  refreshAdminSlots();
-  };
-  window.fbFunctions?.fbListenCustomSlots(slots => { if (mergeCustomSlots(slots, true)) refresh(); });
-  window.fbFunctions?.fbListenClosedSlots(slots => { if (syncClosedSlots(slots)) refresh(); });
+  });
 }
 
 /* ── Service Worker (PWA) ──
@@ -232,13 +230,11 @@ document.addEventListener("DOMContentLoaded", () => {
   bindAdminSettings();
   bindAdminStats();
   bindSyncFirebaseButton();
-  bindAddSlotModal();
-  bindDeleteSlotModal();
   bindInstallGuide();
 
   /* 5. Sync Firebase en arrière-plan, après affichage de l'écran */
   syncFromFirebase();
-  listenSlotChanges();
+  listenClosedSlots();
 
   /* 6. Guide d'installation — une seule fois, si l'app n'est pas déjà
      installée. Léger délai pour laisser le premier écran s'afficher. */

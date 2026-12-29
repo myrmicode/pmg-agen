@@ -9,7 +9,7 @@ import {
   addRegistration, deleteRegistration, closeSlot, openSlot,
   incrementQuota, decrementQuota, getQuotaState, fetchAndSyncQuota,
   getInitials, fullName, getAvatarColorIndex, getAvatarBgColor,
-  getMembers, patchSlotFromFirebase, escapeHtml,
+  getMembers, patchSlotFromFirebase,
 } from './data.js';
 import { currentMember } from './auth.js';
 import {
@@ -313,7 +313,7 @@ function renderMemberWeekDetail(mondayKey) {
     const badge     = buildMemberBadge(slot, member.id);
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
+    const lieuLabel = slot.lieu || "Gare d'Agen";
 
     card.innerHTML = `
       <div class="day-card-header ${hdrClass}">
@@ -448,7 +448,7 @@ function _refreshMemberCalendar() {
   if (memberState.selectedWeek) renderMemberWeekDetail(memberState.selectedWeek);
 }
 
-/* Un créneau ajouté par l'admin vient d'arriver ou de changer : on relit
+/* Un créneau vient d'être fermé ou réouvert par un responsable : on relit
    tout, et on relance les écoutes pour récupérer aussi les inscrits. */
 export function refreshMemberSlots() {
   if (!currentMember) return;
@@ -531,7 +531,7 @@ async function renderMySlots() {
     const dateStr   = d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
+    const lieuLabel = slot.lieu || "Gare d'Agen";
 
     const coInscrits = slot.coInscrits || [];
     const coInscritsHTML = coInscrits.length > 0
@@ -724,7 +724,7 @@ function renderModWeekDetail(mondayKey) {
     const badge     = buildAdminBadge(slot);
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
+    const lieuLabel = slot.lieu || "Gare d'Agen";
 
     card.innerHTML = `
       <div class="day-card-header ${hdrClass}">
