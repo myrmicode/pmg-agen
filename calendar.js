@@ -3,11 +3,11 @@
 ══════════════════════════════════════════════ */
 
 import {
-  isWeekday, dateToKey, keyToDate, sameDay, lastDayOfMonth, getMondayOf,
+  dateToKey, keyToDate, sameDay, lastDayOfMonth, getMondayOf,
   formatDateShort, getInitials, fullName, getAvatarColorIndex, getAvatarBgColor,
 } from './data.js';
 
-export const DAYS_FR   = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"];
+export const DAYS_FR   = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const        MONTHS_FR = [
   "janvier","février","mars","avril","mai","juin",
   "juillet","août","septembre","octobre","novembre","décembre"
@@ -37,17 +37,48 @@ export function lockedMonthMessage(targetYear, targetMonth) {
   return `Disponible le 15 ${MONTHS_FR[unlockMonth]}`;
 }
 
+/* ── Créneaux par jour ── */
+
+/* Tous les créneaux d'un jour, triés par heure de début. */
+export function getDaySlots(dateKey, slotsMap) {
+  return Object.values(slotsMap)
+    .filter(s => s.date.slice(0, 10) === dateKey)
+    .sort((a, b) => (a.heure_debut || "07:00").localeCompare(b.heure_debut || "07:00"));
+}
+
+/* Jours à afficher pour une semaine : lundi → vendredi, plus samedi et
+   dimanche uniquement s'ils ont un créneau. */
+export function getWeekDays(mondayKey, slotsMap) {
+  const monday = keyToDate(mondayKey);
+  const days   = [];
+  for (let i = 0; i < 7; i++) {
+    const day   = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+    const key   = dateToKey(day);
+    const slots = getDaySlots(key, slotsMap);
+    if (i < 5 && !slotsMap[key]) {
+      slots.unshift({ id: null, date: key, inscrits: [], is_closed: false, close_reason: null, places: 2, heure_debut: null, heure_fin: null });
+    }
+    if (slots.length > 0) days.push({ day, key, label: DAYS_FR[i], slots });
+  }
+  return days;
+}
+
+/* Une semaine est passée après son vendredi, ou après son dernier jour
+   de week-end ayant un créneau. */
+function isWeekPast(week, slotsMap, today) {
+  return !week.some((day, i) =>
+    day >= today && (i < 5 || getDaySlots(dateToKey(day), slotsMap).length > 0));
+}
+
 /* ── Dots calendrier (slotsMap passé en paramètre) ── */
 
 function getDotClassesForDay(dateKey, memberId, slotsMap, isAdminView) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const d = keyToDate(dateKey);
-  if (!isWeekday(d) || d < today) return [];
+  if (d < today) return [];
 
   const classes = [];
-  for (const key of [dateKey, dateKey + "_17h"]) {
-    const slot = slotsMap[key];
-    if (!slot) continue;
+  for (const slot of getDaySlots(dateKey, slotsMap)) {
     if (slot.is_closed) { classes.push("dot-red"); continue; }
     const max = slot.places || 2;
     if (!isAdminView && memberId && slot.inscrits && slot.inscrits.some(m => m.id === memberId)) {
@@ -99,9 +130,8 @@ export function renderCalendarGrid(container, year, month, memberId, selectedWee
     weekRow.className = "cal-week";
 
     const monday    = week[0];
-    const friday    = week[4];
     const mondayKey = dateToKey(monday);
-    const isPast    = friday < today;
+    const isPast    = isWeekPast(week, slotsMap, today);
 
     const weekYear  = monday.getFullYear();
     const weekMonth = monday.getMonth();
@@ -135,7 +165,7 @@ export function renderCalendarGrid(container, year, month, memberId, selectedWee
       numEl.textContent = day.getDate();
       dayEl.appendChild(numEl);
 
-      if (isWeekday(day) && !isPast) {
+      if (!isPast) {
         const key = dateToKey(day);
         const dotClasses = getDotClassesForDay(key, memberId, slotsMap, isAdminView);
         if (dotClasses.length > 0) {
@@ -166,11 +196,11 @@ export function refreshDots(calBody, year, month, memberId, slotsMap) {
   weekRows.forEach((weekRow, wi) => {
     const weekDates = allWeeks[wi];
     if (!weekDates) return;
-    if (weekDates[4] < today) return;
+    if (isWeekPast(weekDates, slotsMap, today)) return;
 
     weekRow.querySelectorAll(".cal-day").forEach((dayEl, di) => {
       const day = weekDates[di];
-      if (!day || !isWeekday(day)) return;
+      if (!day) return;
 
       const existing = dayEl.querySelector(".cal-day-dots");
       if (existing) existing.remove();
@@ -193,12 +223,9 @@ export function refreshDots(calBody, year, month, memberId, slotsMap) {
 
 /* ── Label semaine ── */
 
-export function weekRangeLabel(mondayKey) {
-  const mon  = keyToDate(mondayKey);
-  const fri  = new Date(mon); fri.setDate(mon.getDate() + 4);
-  const monS = `${mon.getDate()} ${MONTHS_FR[mon.getMonth()]}`;
-  const friS = `${fri.getDate()} ${MONTHS_FR[fri.getMonth()]}`;
-  return `Semaine du ${monS} au ${friS}`;
+export function weekRangeLabel(weekDays) {
+  const fmt = d => `${d.getDate()} ${MONTHS_FR[d.getMonth()]}`;
+  return `Semaine du ${fmt(weekDays[0].day)} au ${fmt(weekDays[weekDays.length - 1].day)}`;
 }
 
 /* ── Badges ── */

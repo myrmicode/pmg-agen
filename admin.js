@@ -9,11 +9,11 @@ import {
   getMembers, getMemberUpcomingCount,
   addMember, deleteMember, setModerator, importMembers,
   updateSetting, updateFutureSlotsPlaces, closeSlot, openSlot, deleteRegistration,
-  patchSlotFromFirebase, _load, norm,
+  patchSlotFromFirebase, addCustomSlot, deleteCustomSlot, getMondayOf, escapeHtml, _load, norm,
 } from './data.js';
 import {
   renderCalendarGrid, refreshDots, weekRangeLabel,
-  buildAdminBadge, buildInscritRow, DAYS_FR,
+  buildAdminBadge, buildInscritRow, getWeekDays,
   buildMonthWeeks,
 } from './calendar.js';
 
@@ -39,10 +39,8 @@ window.clearAdminListeners = clearAdminListeners;
 
 function setupAdminWeekListeners(mondayKey) {
   if (!window.fbFunctions?.fbListenDay) return;
-  const monday = keyToDate(mondayKey);
-  for (let i = 0; i < 5; i++) {
-    const day = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key = dateToKey(day);
+  const keys = getWeekDays(mondayKey, adminState.slotsMap).flatMap(d => d.slots.map(s => s.date));
+  for (const key of keys) {
     const unsub = window.fbFunctions.fbListenDay(key, (slotDate, regs, slotDoc) => {
       const slot = adminState.slotsMap[slotDate];
       if (!slot) return;
@@ -202,17 +200,13 @@ function renderAdminWeekDetail(mondayKey) {
   const cards  = document.getElementById("admin-day-cards");
 
   detail.hidden = false;
-  title.textContent = weekRangeLabel(mondayKey);
+  const weekDays = getWeekDays(mondayKey, adminState.slotsMap);
+  const today    = new Date(); today.setHours(0, 0, 0, 0);
+  title.textContent = weekRangeLabel(weekDays);
   cards.innerHTML   = "";
 
-  const slotsMap = adminState.slotsMap;
-  const today    = new Date(); today.setHours(0, 0, 0, 0);
-  const monday   = keyToDate(mondayKey);
-
-  for (let i = 0; i < 5; i++) {
-    const day  = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key  = dateToKey(day);
-    const slot = slotsMap[key] || { id: null, date: key, inscrits: [], is_closed: false, close_reason: null, places: 2 };
+  const entries = weekDays.flatMap(({ day, label, slots }) => slots.map(slot => ({ day, label, slot })));
+  for (const { day, label, slot } of entries) {
     const isPast = day < today;
 
     const card = document.createElement("div");
@@ -222,12 +216,12 @@ function renderAdminWeekDetail(mondayKey) {
     const badge     = buildAdminBadge(slot);
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = slot.lieu || "Gare d'Agen";
+    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
 
     card.innerHTML = `
       <div class="day-card-header ${hdrClass}">
         <div>
-          <div class="day-card-name">${DAYS_FR[i]}</div>
+          <div class="day-card-name">${label}</div>
           <div class="day-card-time">${timeLabel} · ${lieuLabel}</div>
         </div>
         ${badge}
@@ -264,6 +258,10 @@ function renderAdminWeekDetail(mondayKey) {
         actionDiv.innerHTML = `
           <button class="btn btn-outline-red btn-sm" data-action="close" data-slot-id="${slot.id}">Fermer ce créneau</button>`;
       }
+      if (slot.custom) {
+        actionDiv.innerHTML += `
+          <button class="btn btn-ghost btn-sm" data-action="delete" data-slot-id="${slot.id}"><i class="ti ti-trash"></i> Supprimer</button>`;
+      }
       card.appendChild(actionDiv);
     }
 
@@ -284,6 +282,7 @@ function renderAdminWeekDetail(mondayKey) {
         _refreshAdminCalendar();
       });
     }
+    if (action === "delete") adminDeleteSlot(slotId, btn);
     if (action === "reopen") adminReopenSlot(slotId);
     if (action === "remove") adminRemoveInscrit(slotId, memberId);
   };
@@ -331,6 +330,28 @@ function adminReopenSlot(slotId) {
   } catch (e) { window.showError(); }
 }
 
+async function adminDeleteSlot(slotId, btn) {
+  const slot = Object.values(adminState.slotsMap).find(s => s.id === slotId);
+  if (!slot) return;
+  const names = (slot.inscrits || []).map(fullName);
+  const when  = `${keyToDate(slot.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${slot.heure_debut}`;
+  const warn  = names.length > 0
+    ? `\n\nInscrit${names.length > 1 ? "s" : ""} : ${names.join(", ")}. Leur inscription sera annulée : pensez à les prévenir.`
+    : "";
+  if (!confirm(`Supprimer le créneau du ${when} ?${warn}\n\nCette action est irréversible.`)) return;
+
+  btn.disabled = true;
+  try {
+    if (await deleteCustomSlot(slotId) !== "OK") {
+      window.showToast("Créneau non supprimé. Vérifiez votre connexion et réessayez.", "error");
+      return;
+    }
+    window.showToast("Créneau supprimé.");
+    refreshAdminSlots();
+  } catch { window.showError(); }
+  finally { btn.disabled = false; }
+}
+
 function adminRemoveInscrit(slotId, memberId) {
   try {
     deleteRegistration(slotId, memberId);
@@ -345,7 +366,94 @@ function _refreshAdminCalendar() {
   const lastDate  = dateToKey(lastDayOfMonth(year, month));
   adminState.slotsMap = getSlotsWithRegistrations(firstDate, lastDate);
   refreshDots(document.getElementById("admin-cal-body"), year, month, null, adminState.slotsMap);
-  if (adminState.selectedWeek) renderAdminWeekDetail(adminState.selectedWeek);
+  if (adminState.selectedWeek) {
+    renderAdminWeekDetail(adminState.selectedWeek);
+    // Relance les écoutes : sinon les inscrits venus d'autres appareils disparaissent de l'écran
+    clearAdminListeners();
+    setupAdminWeekListeners(adminState.selectedWeek);
+  }
+}
+
+/* Un créneau ajouté (ici ou par un autre responsable) vient d'arriver ou
+   de changer : on relit tout et on relance les écoutes. */
+export function refreshAdminSlots() {
+  clearAdminListeners();
+  renderAdminCalendar();
+}
+
+/* ════════════════════════════════════════
+   MODAL AJOUT CRÉNEAU
+════════════════════════════════════════ */
+
+export function bindAddSlotModal() {
+  const modal   = document.getElementById("modal-add-slot");
+  const dateEl  = document.getElementById("new-slot-date");
+  const startEl = document.getElementById("new-slot-start");
+  const endEl   = document.getElementById("new-slot-end");
+  const lieuEl  = document.getElementById("new-slot-lieu");
+  const placeEl = document.getElementById("new-slot-places");
+  const errEl   = document.getElementById("add-slot-error");
+  const okBtn   = document.getElementById("modal-slot-confirm");
+  const close   = () => { modal.hidden = true; };
+
+  document.getElementById("add-slot-btn").addEventListener("click", () => {
+    const { maxYear, maxMonth } = getAdminMonthBounds();
+    const today = dateToKey(new Date());
+    const shown = adminState.selectedWeek
+      || dateToKey(new Date(adminState.year, adminState.month, 1));
+    dateEl.min    = today;
+    dateEl.max    = dateToKey(lastDayOfMonth(maxYear, maxMonth));
+    dateEl.value  = shown > today ? shown : today;
+    startEl.value = "";
+    endEl.value   = "";
+    lieuEl.value  = "";
+    placeEl.value = parseInt(getSettings().places_default, 10) || 2;
+    errEl.hidden  = true;
+    modal.hidden  = false;
+    dateEl.focus();
+  });
+
+  document.getElementById("modal-slot-cancel").addEventListener("click", close);
+  modal.addEventListener("click", e => { if (e.target === modal) close(); });
+
+  okBtn.addEventListener("click", async () => {
+    const day         = dateEl.value;
+    const heure_debut = startEl.value;
+    const heure_fin   = endEl.value;
+    const places      = Number(placeEl.value);
+    const fail = msg => { errEl.textContent = msg; errEl.hidden = false; };
+    errEl.hidden = true;
+
+    if (!day || !heure_debut || !heure_fin)
+      return fail("La date et les heures sont obligatoires.");
+    if (day > dateEl.max)
+      return fail(`La date ne peut pas dépasser le ${keyToDate(dateEl.max).toLocaleDateString("fr-FR")}.`);
+    if (new Date(`${day}T${heure_debut}`) <= new Date())
+      return fail("Ce créneau est déjà passé.");
+    if (heure_fin <= heure_debut)
+      return fail("L'heure de fin doit être après l'heure de début.");
+    if (!Number.isInteger(places) || places < 1 || places > 10)
+      return fail("Le nombre de places doit être entre 1 et 10.");
+
+    okBtn.disabled = true;
+    try {
+      const result = await addCustomSlot({ day, heure_debut, heure_fin, lieu: lieuEl.value.trim(), places });
+      if (result === "EXISTS") return fail("Un créneau existe déjà ce jour-là à cette heure.");
+      if (result !== "OK")     return fail("Créneau non enregistré. Vérifiez votre connexion et réessayez.");
+
+      close();
+      window.showToast("Créneau ajouté.");
+      const date = keyToDate(day);
+      adminState.year         = date.getFullYear();
+      adminState.month        = date.getMonth();
+      adminState.selectedWeek = dateToKey(getMondayOf(date));
+      refreshAdminSlots();
+    } catch {
+      fail("Erreur lors de l'ajout. Réessayez.");
+    } finally {
+      okBtn.disabled = false;
+    }
+  });
 }
 
 /* ════════════════════════════════════════
@@ -895,7 +1003,7 @@ async function _syncStatsFromFirebase() {
   }
 
   const dateStart = `${year}-01-01`;
-  const dateEnd   = `${year}-12-31`;
+  const dateEnd   = `${year}-12-31\uf8ff`; // inclut les clés suffixées ("_17h")
   console.log("[TPL Stats] Sync Firebase — période:", dateStart, "→", dateEnd);
 
   try {
@@ -949,7 +1057,7 @@ function _computeMonthSlots(year, month) {
   const last  = dateToKey(lastDayOfMonth(year, month));
 
   // Slots depuis localStorage (date toujours cohérente)
-  const slots = _load("tpl_slots", []).filter(s => s.date >= first && s.date <= last);
+  const slots = _load("tpl_slots", []).filter(s => s.date.slice(0, 10) >= first && s.date.slice(0, 10) <= last);
 
   // Registrations : Firebase (jointure par slot_date) si cache dispo, sinon local (slot_id)
   const useFirebase = _fbStatsCache?.year === year;
@@ -974,7 +1082,7 @@ function _computeYearSlots(year) {
   const first = `${year}-01-01`;
   const last  = `${year}-12-31`;
 
-  const slots       = _load("tpl_slots", []).filter(s => s.date >= first && s.date <= last);
+  const slots       = _load("tpl_slots", []).filter(s => s.date.slice(0, 10) >= first && s.date.slice(0, 10) <= last);
   const useFirebase = _fbStatsCache?.year === year;
   const regs        = useFirebase ? _fbStatsCache.regs : _load("tpl_registrations", []);
 
@@ -994,10 +1102,8 @@ function _computeYearSlots(year) {
 function _groupByWeek(monthSlots, year, month) {
   const weeks = buildMonthWeeks(year, month);
   return weeks.map((weekDays, idx) => {
-    const dates = weekDays
-      .filter(d => d.getDay() >= 1 && d.getDay() <= 5)
-      .map(d => dateToKey(d));
-    const ws     = monthSlots.filter(s => dates.includes(s.date));
+    const dates  = weekDays.map(d => dateToKey(d));
+    const ws     = monthSlots.filter(s => dates.includes(s.date.slice(0, 10)));
     const filled = ws.filter(s => s.filled).length;
     const empty  = ws.length - filled;
     return {

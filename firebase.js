@@ -7,7 +7,7 @@
 import { initializeApp }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getFirestore, collection, doc, getDoc, getDocs,
-         deleteDoc, setDoc, updateDoc, writeBatch, query, where, orderBy, onSnapshot }
+         deleteDoc, setDoc, updateDoc, writeBatch, runTransaction, query, where, orderBy, onSnapshot }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -240,6 +240,57 @@ async function fbGenerateMissingSlots(missingSlots, places) {
   }
 }
 
+/* Créneau ajouté par l'admin. Transaction : ne jamais écraser un créneau
+   existant, même si deux responsables ajoutent le même horaire. */
+async function fbAddCustomSlot(slot) {
+  try {
+    const ref = doc(db, "slots", slot.date);
+    return await runTransaction(db, async tx => {
+      if ((await tx.get(ref)).exists()) return "EXISTS";
+      tx.set(ref, { ...slot, date: slot.date.slice(0, 10), custom: true });
+      return "OK";
+    });
+  } catch (e) {
+    console.error("[TPL] fbAddCustomSlot — erreur:", e);
+    return "ERROR";
+  }
+}
+
+/* Supprime un créneau ajouté et ses inscriptions, en une seule fois.
+   Transaction : échoue hors ligne au lieu d'être rejouée plus tard. */
+async function fbDeleteCustomSlot(slotDate) {
+  try {
+    const ref  = doc(db, "slots", slotDate);
+    const regs = await getDocs(query(collection(db, "registrations"), where("slot_date", "==", slotDate)));
+    return await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      if (snap.exists() && !snap.data().custom) return "ERROR";
+      regs.docs.forEach(d => tx.delete(d.ref));
+      tx.delete(ref);
+      return "OK";
+    });
+  } catch (e) {
+    console.error("[TPL] fbDeleteCustomSlot — erreur:", e);
+    return "ERROR";
+  }
+}
+
+/* Écoute temps réel des créneaux dont `field` vaut true.
+   Le champ `date` du document ne contient que le jour : la clé complète
+   ("YYYY-MM-DD_HHh") est l'ID du document.
+   Seules les réponses du serveur sont transmises : hors ligne, une liste
+   vide ne veut pas dire que les créneaux ont été supprimés ou réouverts. */
+function _listenSlotsWhere(field, callback) {
+  const q = query(collection(db, "slots"), where(field, "==", true));
+  return onSnapshot(q, { includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache) return;
+    callback(snap.docs.map(d => ({ ...d.data(), date: d.id })));
+  }, e => console.warn(`[TPL] écoute des créneaux (${field}) — erreur:`, e));
+}
+
+const fbListenCustomSlots = callback => _listenSlotsWhere("custom", callback);
+const fbListenClosedSlots = callback => _listenSlotsWhere("is_closed", callback);
+
 async function fbCloseSlot(date, reason) {
   try {
     await setDoc(doc(db, "slots", date),
@@ -442,6 +493,7 @@ window.fbFunctions = {
   fbGetMembers, fbAddMember, fbDeleteMember,
   fbFindMember, fbUpdateMember, fbSetPinReset,
   fbGetSettings, fbUpdateSetting,
+  fbAddCustomSlot, fbDeleteCustomSlot, fbListenCustomSlots, fbListenClosedSlots,
   fbGetSlots, fbGenerateMissingSlots, fbCloseSlot, fbOpenSlot, fbUpdateFutureSlotsPlaces,
   fbGetRegistrations, fbGetRegistrationsPeriod, fbGetMemberRegistrations,
   fbAddRegistration, fbDeleteRegistration,

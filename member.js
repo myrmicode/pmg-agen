@@ -9,12 +9,12 @@ import {
   addRegistration, deleteRegistration, closeSlot, openSlot,
   incrementQuota, decrementQuota, getQuotaState, fetchAndSyncQuota,
   getInitials, fullName, getAvatarColorIndex, getAvatarBgColor,
-  getMembers, patchSlotFromFirebase,
+  getMembers, patchSlotFromFirebase, escapeHtml,
 } from './data.js';
 import { currentMember } from './auth.js';
 import {
   isMonthAccessibleForMember, lockedMonthMessage, renderCalendarGrid, refreshDots,
-  weekRangeLabel, buildMemberBadge, buildAdminBadge, buildInscritRow, DAYS_FR,
+  weekRangeLabel, buildMemberBadge, buildAdminBadge, buildInscritRow, getWeekDays,
 } from './calendar.js';
 import { openCloseSlotModal } from './admin.js';
 
@@ -45,7 +45,6 @@ window.clearMemberListeners = clearListeners;
 
 function setupMemberWeekListeners(mondayKey) {
   if (!window.fbFunctions?.fbListenDay) return;
-  const monday = keyToDate(mondayKey);
 
   const makeHandler = () => (slotDate, regs, slotDoc) => {
     const slot = memberState.slotsMap[slotDate];
@@ -65,19 +64,15 @@ function setupMemberWeekListeners(mondayKey) {
     renderMemberWeekDetail(mondayKey);
   };
 
-  for (let i = 0; i < 5; i++) {
-    const day = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key = dateToKey(day);
-    activeListeners.push(window.fbFunctions.fbListenDay(key, makeHandler()));
-    if (i === 0 || i === 4) {
-      activeListeners.push(window.fbFunctions.fbListenDay(key + "_17h", makeHandler()));
+  for (const { slots } of getWeekDays(mondayKey, memberState.slotsMap)) {
+    for (const slot of slots) {
+      activeListeners.push(window.fbFunctions.fbListenDay(slot.date, makeHandler()));
     }
   }
 }
 
 function setupModWeekListeners(mondayKey) {
   if (!window.fbFunctions?.fbListenDay) return;
-  const monday = keyToDate(mondayKey);
 
   const makeHandler = () => (slotDate, regs, slotDoc) => {
     const slot = modState.slotsMap[slotDate];
@@ -97,12 +92,9 @@ function setupModWeekListeners(mondayKey) {
     renderModWeekDetail(mondayKey);
   };
 
-  for (let i = 0; i < 5; i++) {
-    const day = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key = dateToKey(day);
-    activeListeners.push(window.fbFunctions.fbListenDay(key, makeHandler()));
-    if (i === 0 || i === 4) {
-      activeListeners.push(window.fbFunctions.fbListenDay(key + "_17h", makeHandler()));
+  for (const { slots } of getWeekDays(mondayKey, modState.slotsMap)) {
+    for (const slot of slots) {
+      activeListeners.push(window.fbFunctions.fbListenDay(slot.date, makeHandler()));
     }
   }
 }
@@ -309,12 +301,10 @@ function renderMemberWeekDetail(mondayKey) {
   const cards   = document.getElementById("member-day-cards");
 
   detail.hidden = false;
-  title.textContent = weekRangeLabel(mondayKey);
-  cards.innerHTML   = "";
-
-  const slotsMap = memberState.slotsMap;
+  const weekDays = getWeekDays(mondayKey, memberState.slotsMap);
   const today    = new Date(); today.setHours(0, 0, 0, 0);
-  const monday   = keyToDate(mondayKey);
+  title.textContent = weekRangeLabel(weekDays);
+  cards.innerHTML   = "";
 
   const appendCard = (slot, dayLabel, isPast) => {
     const card      = document.createElement("div");
@@ -323,7 +313,7 @@ function renderMemberWeekDetail(mondayKey) {
     const badge     = buildMemberBadge(slot, member.id);
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = slot.lieu || "Gare d'Agen";
+    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
 
     card.innerHTML = `
       <div class="day-card-header ${hdrClass}">
@@ -385,17 +375,8 @@ function renderMemberWeekDetail(mondayKey) {
     cards.appendChild(card);
   };
 
-  for (let i = 0; i < 5; i++) {
-    const day    = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key    = dateToKey(day);
-    const isPast = day < today;
-    const label  = DAYS_FR[i];
-
-    const morningSlot = slotsMap[key] || { id: null, date: key, inscrits: [], is_closed: false, close_reason: null, places: 2, heure_debut: null, heure_fin: null };
-    appendCard(morningSlot, label, isPast);
-
-    const eveningSlot = slotsMap[key + "_17h"];
-    if (eveningSlot) appendCard(eveningSlot, label, isPast);
+  for (const { day, label, slots } of weekDays) {
+    slots.forEach(slot => appendCard(slot, label, day < today));
   }
 
   cards.onclick = (e) => {
@@ -465,6 +446,19 @@ function _refreshMemberCalendar() {
   memberState.slotsMap = getSlotsWithRegistrations(firstDate, lastDate);
   refreshDots(document.getElementById("member-cal-body"), year, month, currentMember.id, memberState.slotsMap);
   if (memberState.selectedWeek) renderMemberWeekDetail(memberState.selectedWeek);
+}
+
+/* Un créneau ajouté par l'admin vient d'arriver ou de changer : on relit
+   tout, et on relance les écoutes pour récupérer aussi les inscrits. */
+export function refreshMemberSlots() {
+  if (!currentMember) return;
+  clearListeners();
+  renderMemberCalendar();
+  if (!document.getElementById("tab-calendar").hidden && memberState.selectedWeek) {
+    setupMemberWeekListeners(memberState.selectedWeek);
+  }
+  if (!document.getElementById("tab-moderation").hidden) renderModCalendar();
+  if (!document.getElementById("tab-my-slots").hidden)   renderMySlots();
 }
 
 /* ════════════════════════════════════════
@@ -537,7 +531,7 @@ async function renderMySlots() {
     const dateStr   = d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = slot.lieu || "Gare d'Agen";
+    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
 
     const coInscrits = slot.coInscrits || [];
     const coInscritsHTML = coInscrits.length > 0
@@ -718,12 +712,10 @@ function renderModWeekDetail(mondayKey) {
   const cards  = document.getElementById("mod-day-cards");
 
   detail.hidden = false;
-  title.textContent = weekRangeLabel(mondayKey);
-  cards.innerHTML   = "";
-
-  const slotsMap = modState.slotsMap;
+  const weekDays = getWeekDays(mondayKey, modState.slotsMap);
   const today    = new Date(); today.setHours(0, 0, 0, 0);
-  const monday   = keyToDate(mondayKey);
+  title.textContent = weekRangeLabel(weekDays);
+  cards.innerHTML   = "";
 
   const appendModCard = (slot, dayLabel, isPast) => {
     const card      = document.createElement("div");
@@ -732,7 +724,7 @@ function renderModWeekDetail(mondayKey) {
     const badge     = buildAdminBadge(slot);
     const timeLabel = slot.heure_debut && slot.heure_fin
       ? `${slot.heure_debut.slice(0,5)} – ${slot.heure_fin.slice(0,5)}` : "07:00 – 09:00";
-    const lieuLabel = slot.lieu || "Gare d'Agen";
+    const lieuLabel = escapeHtml(slot.lieu || "Gare d'Agen");
 
     card.innerHTML = `
       <div class="day-card-header ${hdrClass}">
@@ -780,17 +772,8 @@ function renderModWeekDetail(mondayKey) {
     cards.appendChild(card);
   };
 
-  for (let i = 0; i < 5; i++) {
-    const day    = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    const key    = dateToKey(day);
-    const isPast = day < today;
-    const label  = DAYS_FR[i];
-
-    const morningSlot = slotsMap[key] || { id: null, date: key, inscrits: [], is_closed: false, close_reason: null, places: 2, heure_debut: null, heure_fin: null };
-    appendModCard(morningSlot, label, isPast);
-
-    const eveningSlot = slotsMap[key + "_17h"];
-    if (eveningSlot) appendModCard(eveningSlot, label, isPast);
+  for (const { day, label, slots } of weekDays) {
+    slots.forEach(slot => appendModCard(slot, label, day < today));
   }
 
   cards.onclick = (e) => {

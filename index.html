@@ -213,6 +213,12 @@
       <div id="admin-cal-body" class="cal-body"></div>
     </div>
 
+    <div class="add-slot-bar">
+      <button class="btn btn-primary btn-full" id="add-slot-btn">
+        <i class="ti ti-plus"></i> Ajouter un créneau
+      </button>
+    </div>
+
     <div id="admin-week-detail" class="week-detail" hidden>
       <p class="week-title" id="admin-week-title"></p>
       <div id="admin-day-cards"></div>
@@ -343,6 +349,36 @@
     <div class="modal-actions">
       <button class="btn btn-ghost" id="modal-close-cancel">Annuler</button>
       <button class="btn btn-danger" id="modal-close-confirm">Fermer le créneau</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     MODAL — AJOUTER UN CRÉNEAU
+══════════════════════════════════════════════ -->
+<div id="modal-add-slot" class="modal-overlay" hidden>
+  <div class="modal-box">
+    <h3 class="modal-title">Ajouter un créneau</h3>
+    <label class="field-label" for="new-slot-date">Date</label>
+    <input id="new-slot-date" type="date" class="field-input" />
+    <div class="field-row">
+      <div>
+        <label class="field-label" for="new-slot-start">Début</label>
+        <input id="new-slot-start" type="time" class="field-input" />
+      </div>
+      <div>
+        <label class="field-label" for="new-slot-end">Fin</label>
+        <input id="new-slot-end" type="time" class="field-input" />
+      </div>
+    </div>
+    <label class="field-label" for="new-slot-lieu">Lieu (facultatif)</label>
+    <input id="new-slot-lieu" type="text" class="field-input" maxlength="60" placeholder="Gare d'Agen" />
+    <label class="field-label" for="new-slot-places">Places</label>
+    <input id="new-slot-places" type="number" class="field-input field-input-sm" min="1" max="10" />
+    <p id="add-slot-error" class="field-error" hidden></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="modal-slot-cancel">Annuler</button>
+      <button class="btn btn-primary" id="modal-slot-confirm">Ajouter</button>
     </div>
   </div>
 </div>

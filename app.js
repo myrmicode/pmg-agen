@@ -5,7 +5,7 @@
 
 import {
   DEFAULT_SETTINGS,
-  initDemoData, generateMissingSlots, getMemberById, getMembers,
+  initDemoData, generateMissingSlots, getMemberById, getMembers, mergeCustomSlots, syncClosedSlots,
 } from './data.js';
 import {
   restoreSession,
@@ -14,6 +14,7 @@ import {
 } from './auth.js';
 import {
   renderMemberScreen, bindMemberTabs, bindMemberMonthNav, bindModMonthNav,
+  refreshMemberSlots,
 } from './member.js';
 import { maybeShowOnboarding } from './onboarding.js';
 import { bindInstallGuide, maybeShowInstallGuide } from './install-guide.js';
@@ -22,7 +23,7 @@ import {
   bindAdminTabs, bindAdminMonthNav,
   bindCloseSlotModal, openCloseSlotModal,
   bindAddMemberModal, bindImportModal, bindAdminSettings, bindAdminStats,
-  bindSyncFirebaseButton,
+  bindSyncFirebaseButton, bindAddSlotModal, refreshAdminSlots,
 } from './admin.js';
 
 /* ── Screens ── */
@@ -131,6 +132,18 @@ async function syncFromFirebase() {
   } catch {}
 }
 
+/* ── Créneaux ajoutés, supprimés, fermés ou réouverts par l'admin
+      (temps réel, tous les appareils) ── */
+
+function listenSlotChanges() {
+  const refresh = () => {
+    if (!document.getElementById("screen-member").hidden) refreshMemberSlots();
+    if (!document.getElementById("screen-admin").hidden)  refreshAdminSlots();
+  };
+  window.fbFunctions?.fbListenCustomSlots(slots => { if (mergeCustomSlots(slots, true)) refresh(); });
+  window.fbFunctions?.fbListenClosedSlots(slots => { if (syncClosedSlots(slots)) refresh(); });
+}
+
 /* ── Service Worker (PWA) ──
    updateViaCache:'none' force le navigateur à toujours vérifier le
    fichier service-worker.js sur le réseau (jamais via son cache HTTP) —
@@ -219,10 +232,12 @@ document.addEventListener("DOMContentLoaded", () => {
   bindAdminSettings();
   bindAdminStats();
   bindSyncFirebaseButton();
+  bindAddSlotModal();
   bindInstallGuide();
 
   /* 5. Sync Firebase en arrière-plan, après affichage de l'écran */
   syncFromFirebase();
+  listenSlotChanges();
 
   /* 6. Guide d'installation — une seule fois, si l'app n'est pas déjà
      installée. Léger délai pour laisser le premier écran s'afficher. */
